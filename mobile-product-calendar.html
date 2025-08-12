@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product Usage Calendar</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; background: #fafafa;}
+    .calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+    .header { background: #0077b6; color: #fff; text-align: center; font-weight: bold; padding: 10px 0; }
+    .month-nav { display: flex; justify-content: space-between; align-items: center; padding: 10px; background: #023e8a; color: #fff;}
+    .calendar-cell {
+      background: #fff; border-radius: 6px; min-height: 80px; padding: 6px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04); position: relative;
+      overflow-y: auto; font-size: 14px;
+      display: flex; flex-direction: column;
+    }
+    .day-number { font-size: 13px; color: #023e8a; font-weight: bold;}
+    .products { margin-top: 3px; }
+    .product {
+      background: #caf0f8; border-radius: 3px; padding: 2px 5px; margin-bottom: 2px;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 4px;
+      font-size: 12px;
+    }
+    .prod-info { flex: 1; }
+    .actions { display: flex; gap: 2px; }
+    .icon-btn {
+      background: none; border: none; color: #0077b6; font-size: 14px; cursor: pointer;
+      padding: 0 2px;
+    }
+    .add-btn {
+      background: #00b4d8; color: #fff; border: none; border-radius: 12px;
+      font-size: 14px; width: 22px; height: 22px; position: absolute; bottom: 4px; right: 4px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .modal-bg {
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      background: rgba(0,0,0,0.2); display: flex; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .modal {
+      background: #fff; border-radius: 8px; padding: 20px; width: 90vw; max-width: 400px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+    }
+    .modal form { display: flex; flex-direction: column; gap: 10px; }
+    .modal input, .modal textarea {
+      font-size: 15px; padding: 6px; border: 1px solid #ccc; border-radius: 4px;
+    }
+    .modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px;}
+    @media (max-width: 600px) {
+      .calendar-cell { min-height: 70px; font-size: 13px; }
+      .modal { padding: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="month-nav">
+    <button id="prevMonth" class="icon-btn">&#8592;</button>
+    <span id="monthLabel"></span>
+    <button id="nextMonth" class="icon-btn">&#8594;</button>
+  </div>
+  <div class="calendar" id="calendar">
+    <!-- Calendar will be rendered here -->
+  </div>
+
+  <!-- Modal for add/edit product -->
+  <div id="modalBg" class="modal-bg" style="display:none;">
+    <div class="modal">
+      <form id="productForm">
+        <input type="hidden" id="modalDay">
+        <input type="hidden" id="modalProdIdx">
+        <label>
+          Product name:
+          <input id="prodName" required>
+        </label>
+        <label>
+          Description:
+          <textarea id="prodDesc" required rows="2"></textarea>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="cancelBtn">Cancel</button>
+          <button type="submit" id="saveBtn">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // --- Calendar logic ---
+    let currentYear, currentMonth;
+    const calendar = document.getElementById('calendar');
+    const monthLabel = document.getElementById('monthLabel');
+    const modalBg = document.getElementById('modalBg');
+    const productForm = document.getElementById('productForm');
+    const prodName = document.getElementById('prodName');
+    const prodDesc = document.getElementById('prodDesc');
+    const modalDay = document.getElementById('modalDay');
+    const modalProdIdx = document.getElementById('modalProdIdx');
+    const cancelBtn = document.getElementById('cancelBtn');
+    let editing = false;
+
+    // Storage key for local data
+    const STORAGE_KEY = 'product_calendar_data';
+
+    // Get saved data or initialize
+    function loadCalendarData() {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    }
+    function saveCalendarData(data) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
+    // Date helpers
+    function daysInMonth(year, month) {
+      return new Date(year, month + 1, 0).getDate();
+    }
+    function firstDayOfWeek(year, month) {
+      return new Date(year, month, 1).getDay();
+    }
+    function pad(n) { return n < 10 ? '0'+n : n; }
+
+    // Main render function
+    function renderCalendar() {
+      calendar.innerHTML = '';
+      monthLabel.textContent = `${new Date(currentYear, currentMonth).toLocaleString('default', { month: 'long', year: 'numeric' })}`;
+      // Headers
+      ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach(d =>
+        calendar.insertAdjacentHTML('beforeend', `<div class="header">${d}</div>`)
+      );
+      const days = daysInMonth(currentYear, currentMonth);
+      const start = firstDayOfWeek(currentYear, currentMonth);
+      const data = loadCalendarData();
+      // Empty cells before first day
+      for (let i=0; i<start; i++) calendar.insertAdjacentHTML('beforeend', `<div></div>`);
+      // Render days
+      for (let d=1; d<=days; d++) {
+        const dateKey = `${currentYear}-${pad(currentMonth+1)}-${pad(d)}`;
+        const products = data[dateKey] || [];
+        let productsHTML = products.map((p, idx) => `
+          <div class="product">
+            <div class="prod-info"><b>${p.name}</b> – <em>${p.desc}</em></div>
+            <div class="actions">
+              <button class="icon-btn" onclick="editProduct('${dateKey}',${idx})">&#9998;</button>
+              <button class="icon-btn" onclick="deleteProduct('${dateKey}',${idx})">&#10006;</button>
+            </div>
+          </div>
+        `).join('');
+        calendar.insertAdjacentHTML('beforeend', `
+          <div class="calendar-cell">
+            <div class="day-number">${d}</div>
+            <div class="products">${productsHTML}</div>
+            <button class="add-btn" onclick="addProduct('${dateKey}')">+</button>
+          </div>
+        `);
+      }
+    }
+
+    // Modal logic
+    function showModal(day, prodIdx = null, prod = null) {
+      modalDay.value = day;
+      modalProdIdx.value = prodIdx !== null ? prodIdx : '';
+      prodName.value = prod ? prod.name : '';
+      prodDesc.value = prod ? prod.desc : '';
+      modalBg.style.display = 'flex';
+      editing = prodIdx !== null;
+      prodName.focus();
+    }
+    function hideModal() {
+      modalBg.style.display = 'none';
+      productForm.reset();
+    }
+
+    // Add/edit/delete handlers
+    window.addProduct = function(day) {
+      showModal(day);
+    }
+    window.editProduct = function(day, idx) {
+      const data = loadCalendarData();
+      showModal(day, idx, data[day][idx]);
+    }
+    window.deleteProduct = function(day, idx) {
+      if (confirm('Delete this product?')) {
+        const data = loadCalendarData();
+        data[day].splice(idx, 1);
+        if (!data[day].length) delete data[day];
+        saveCalendarData(data);
+        renderCalendar();
+      }
+    }
+
+    // Form submit
+    productForm.onsubmit = function(e) {
+      e.preventDefault();
+      const day = modalDay.value;
+      const name = prodName.value.trim();
+      const desc = prodDesc.value.trim();
+      const idx = modalProdIdx.value === '' ? null : Number(modalProdIdx.value);
+      const data = loadCalendarData();
+      data[day] = data[day] || [];
+      if (editing && idx !== null) {
+        data[day][idx] = { name, desc };
+      } else {
+        data[day].push({ name, desc });
+      }
+      saveCalendarData(data);
+      hideModal();
+      renderCalendar();
+    };
+    cancelBtn.onclick = hideModal;
+    modalBg.onclick = (e) => { if (e.target === modalBg) hideModal(); };
+
+    // Month navigation
+    document.getElementById('prevMonth').onclick = function() {
+      currentMonth--;
+      if (currentMonth < 0) { currentMonth = 11; currentYear--; }
+      renderCalendar();
+    }
+    document.getElementById('nextMonth').onclick = function() {
+      currentMonth++;
+      if (currentMonth > 11) { currentMonth = 0; currentYear++; }
+      renderCalendar();
+    }
+
+    // Init
+    (() => {
+      const today = new Date();
+      currentYear = today.getFullYear();
+      currentMonth = today.getMonth();
+      renderCalendar();
+    })();
+  </script>
+</body>
+</html>
